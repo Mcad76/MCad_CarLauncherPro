@@ -231,6 +231,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var tileGrid: GridLayout
 
     private fun home() {
+        val th = themes[themeIndex]
         section("Panel de conducción", "${themes[themeIndex].name} · acceso rápido a los sistemas principales")
         val signature = when (themeIndex) {
             0 -> "✦  COMIC DRIVE  ·  COLORES POP  ·  ESTILO CARTOON ORIGINAL"
