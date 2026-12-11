@@ -1,85 +1,75 @@
-# CarLauncher Pro — proyecto Android Studio
+# CarLauncher Pro
 
-## Qué contiene esta entrega
+Proyecto Android Studio en Kotlin para una radio Android de coche, orientado a pantalla horizontal 1024×600 y Android 11 o superior.
 
-Proyecto Android nativo en Kotlin, orientado a radios Android 11 o posteriores. No se adjunta una APK: esta entrega contiene el código fuente para abrirlo y compilarlo en Android Studio.
+## Compilación
 
-### Funciones incluidas en el código
+- Abrir `CarLauncherPro` en Android Studio.
+- JDK 17, Android SDK 35 y Android Gradle Plugin 8.7.3.
+- `applicationId`: `com.carlauncherpro`.
+- `minSdk`: 26 · `targetSdk`: 35 · `compileSdk`: 35.
+- Gradle 8.9, definido en `gradle/wrapper/gradle-wrapper.properties`.
+- Incluye `gradlew` y `gradlew.bat` de arranque: descargan Gradle 8.9 desde el sitio oficial la primera vez que se ejecutan. No incluyen `gradle-wrapper.jar`; el entorno de generación no tenía acceso a Internet para descargarlo. También necesitas Android SDK 35 y conexión para resolver dependencias Maven. Este ZIP no se ha compilado aquí.
 
-- Actividad que se registra como aplicación normal y como posible pantalla HOME/launcher.
-- Interfaz adaptable con tres secciones: Inicio, Música y Vehículo.
-- Seis apariencias base seleccionables: Cartoon original (sin recursos oficiales de Los Simpson), Espacial, Piezas de motor, Automoción, Femenino y Personalizado.
-- Tres escritorios seleccionables.
-- Aplicaciones instaladas: consulta de actividades de launcher y apertura de la aplicación elegida.
-- Accesos a navegación mediante Google Maps o intent geográfico, y marcador telefónico.
-- Reconocimiento de voz bajo demanda en español con `SpeechRecognizer` del sistema y respuesta mediante `TextToSpeech`.
-- Comandos básicos de voz para navegar por las secciones, abrir mapas/aplicaciones, cambiar tema y controlar la reproducción.
-- Biblioteca de audio mediante MediaStore.
-- Selección de archivos de audio individuales o múltiples, incluidos archivos accesibles desde USB mediante el selector SAF de Android.
-- Reproducción local mediante MediaPlayer, con pausa, siguiente y anterior.
-- Selección y aplicación de fotografía como fondo con permiso persistente de lectura.
-- Registro local de revisiones de mantenimiento (concepto, fecha y kilometraje) mediante almacenamiento privado de la aplicación.
-- Cliente OBD2 Bluetooth clásico para adaptadores ELM327 SPP emparejados: conexión, desconexión y lectura de RPM, temperatura de refrigerante, velocidad y tensión mediante comandos de consulta.
-- Configuración CANBUS/OBD-II dentro de la app: perfiles de vehículo guardados, selección de protocolo ELM327 (automático, J1850, ISO 9141, KWP, ISO 15765 CAN 11/29 bit a 250/500 kbit/s y J1939), cabecera TX y filtro RX opcionales, e importación/exportación JSON de perfiles.
-- El protocolo seleccionado se envía al ELM327 al conectar. Si no hay adaptador, no inventa lecturas.
+## Interfaz
 
-## Compatibilidad y compilación
+Secciones Inicio, Mapa, Música, Coche, Voz y Ajustes. Seis perfiles visuales seleccionables:
 
-- Android mínimo: API 26 (Android 8), diseñado para pruebas desde Android 11.
-- `compileSdk`: 35.
-- `targetSdk`: 32.
-- JDK: 17.
-- Android Gradle Plugin: 8.7.3.
-- Kotlin Android plugin: 2.0.21.
-- Gradle indicado en `gradle/wrapper/gradle-wrapper.properties`: 8.9.
-- Dependencia AndroidX Core KTX: 1.15.0.
+1. Simpsons: estética cartoon original, sin personajes ni recursos protegidos.
+2. Espacio.
+3. Piezas de motor.
+4. Automoción.
+5. Femenina.
+6. Personalizable con fotografía propia.
 
-### Abrir
+La aplicación permite elegir fondo fotográfico, lanzar apps, seleccionar música local/USB, abrir Google Maps/Waze, gestionar mantenimiento y configurar OBD2.
 
-1. Descomprime el ZIP.
-2. En Android Studio selecciona **Open** y abre la carpeta `CarLauncherPro`.
-3. Espera a que Gradle sincronice y descarga los componentes SDK que solicite.
-4. Selecciona la configuración `app`.
-5. Ejecuta **Build > Build Bundle(s) / APK(s) > Build APK(s)**.
-6. La APK de depuración debería generarse en `app/build/outputs/apk/debug/`.
+## Asistente de voz offline
 
-El ZIP contiene `gradle-wrapper.properties`, pero no incluye `gradle-wrapper.jar` ni los scripts `gradlew`. Abre el proyecto desde Android Studio y deja que el IDE configure/ejecute Gradle; si necesitas wrapper autónomo, genéralo desde Android Studio/Gradle con `gradle wrapper`.
+1. Abre la pestaña **Voz**.
+2. Pulsa **Personalizar asistente y comandos** para cambiar nombre, frase de activación, preferencia de voz TTS, personalidad y alias.
+3. Importa un ZIP de un modelo Vosk español compatible. Debe contener una carpeta de modelo con `conf/` y los ficheros acústicos (`am/`, `graph/`, etc.). No selecciones un ZIP cualquiera de audio.
+4. Pulsa **Activar escucha continua**. Android mostrará una notificación persistente mientras el micrófono esté activo.
+5. Di la frase configurada y, después, el comando. Para detenerlo, pulsa **Detener escucha continua**.
 
-## Limitaciones que siguen pendientes
+Los alias se escriben como `frase personalizada = acción`, uno por línea. Ejemplo: `pon mi música = música`.
 
-Esta es una base funcional ampliada, no una versión final validada en la radio del vehículo. No se debe confundir una pantalla informativa o una interfaz preparada con una integración real de hardware.
+El modelo acústico no está incluido porque ocupa decenas de megabytes y debe elegirse/descargarse por separado. La escucha usa Vosk local una vez importado. El reconocimiento bajo demanda de Android se mantiene como alternativa. La entrada del micrófono jack depende del encaminamiento de audio del firmware, y el servicio debe validarse en la radio real.
 
-- **Voz:** funciona bajo demanda, al pulsar HABLAR. Usa el proveedor de reconocimiento instalado en Android; no garantiza reconocimiento offline. No incorpora palabra de activación permanente «Hola, coche», servicio de escucha continua ni motor Vosk. La disponibilidad del micrófono externo depende de cómo el firmware enrute el jack a Android.
-- **Temas:** son seis paletas de color y no seis paquetes gráficos completos. El tema Cartoon es original y no incluye personajes ni recursos oficiales de Los Simpson.
-- **Música:** reproduce archivos locales y archivos que Android permita seleccionar. No implementa catálogo online universal, Spotify SDK ni control garantizado de cualquier sesión Bluetooth. El audio Bluetooth se gestiona por Android/radio.
-- **USB:** la selección SAF depende de que el firmware y el explorador de documentos expongan el dispositivo USB.
-- **Mantenimiento:** el registro se guarda localmente, pero todavía no hay cálculo automático de vencimientos, sincronización por kilometraje ni notificaciones programadas.
-- **OBD2/CANBUS:** el selector configurable envía el protocolo seleccionado al adaptador ELM327 SPP y permite guardar perfiles de vehículo, cabecera CAN TX, filtro RX e importar/exportar perfiles JSON. El lector continúa consultando únicamente PIDs OBD-II estándar de solo lectura. No incluye aún DTC ni decodificadores propietarios para ABS, airbag, climatización, puertas o confort. El perfil no garantiza compatibilidad con el CANBUS propietario de la radio. No se ha probado con un ELM327 real ni con el SEAT Altea XL; hay adaptadores clonados que pueden fallar o responder de forma incompleta.
-- **Navegación:** abre Google Maps o una aplicación compatible; no incluye motor de navegación offline, cartografía propia, avisos de radares/badenes ni tráfico en tiempo real.
-- **Widgets:** los paneles actuales son accesos e información básica, no widgets redimensionables.
-- **Mandos del volante, climatizador, radio FM, cámaras y ADAS:** requieren comprobar eventos y APIs específicos del firmware; no se envían órdenes al vehículo.
-- **Pruebas:** no se ha podido ejecutar una compilación Android ni probar la aplicación en el hardware del usuario desde este entorno. La compilación debe verificarse en Android Studio.
+## CANBUS integrado de la radio XY-AUTO
 
-## Prueba inicial en la radio
+La configuración conocida de esta unidad se conserva como:
 
-1. Instala la APK de depuración generada por Android Studio.
-2. Abre CarLauncher Pro y concede permisos de micrófono y almacenamiento cuando los solicite.
-3. Pulsa HABLAR y prueba «abre navegación», «música», «aplicaciones», «espacio», «femenino» o «cambia tema».
-4. En Música, pulsa «Escanear biblioteca interna» o «Abrir USB».
-5. En Vehículo, comprueba que OBD2 aparece como no conectado hasta disponer de adaptador.
-6. Para probar OBD2, empareja primero el ELM327 desde Ajustes Android (PIN habitual indicado por el fabricante del adaptador), abre Vehículo > Diagnóstico OBD2 y selecciónalo en la lista. El adaptador debe ser Bluetooth clásico SPP; los ELM327 BLE/Wi-Fi no son compatibles con este módulo.
-7. Pulsa HOME y selecciona CarLauncher Pro si el firmware permite elegir un launcher predeterminado.
+- Firmware `D02022HA16_AHD_00012_V009_HIFI`.
+- CAR AUDIO `B7.3.7 (X2)`.
+- CAN Pro `V9.0.6 (connect)`.
+- Grupo `assat / Santana / POLO / LaVida`.
+- MCU1 `4.4 (X2)`.
 
-No se garantiza que el fabricante permita sustituir el launcher de fábrica.
+La app inspecciona propiedades del sistema y la presencia de paquetes XY-AUTO/host CAN. Además, escucha los broadcasts documentados por algunas generaciones del software XY-AUTO para conocer el estado de conexión y observar tramas cuando se emiten:
 
+- `xy.auto.canbus.connectionsta` — extra boolean `connectionsta`.
+- `xy.auto.canbus.rxpduses` — extra byte[] `rxpduses`.
+- `xy.auto.canbus.txpduses` — extra byte[] `txpduses`.
+- `canbus.intent.action.msg.tx2.rx2` — extra byte[] `canbus_data2`.
+- Lectura opcional de `Settings.System.Canset_User` para recuperar el ID del perfil seleccionado por el firmware.
 
-## Mantenimiento (avance)
-El módulo guarda revisiones localmente y permite registrar fecha/kilometraje anterior y próximo vencimiento. No aplica intervalos automáticos porque dependen de la motorización y del plan de mantenimiento oficial. Los avisos automáticos y la integración OBD2 quedan pendientes.
+El monitor de trazas se activa y desactiva manualmente desde la pantalla Coche/Ajustes mediante `com.xygala.canbus.printdata` (extra boolean `isStart`). No se activa al iniciar la app. En determinadas versiones las tramas RX solo se emiten cuando hay errores o se activa depuración; un contador a cero no significa que el CAN esté desconectado. La comunicación Binder directa con `canbus_service`/`ICanbusService` y el decodificador de señales por modelo de coche requieren confirmar la versión/API exacta del firmware. No se muestran valores ficticios.
 
+El botón **Abrir configuración CANBUS original** intenta abrir la aplicación del fabricante si está instalada y visible.
 
-## Correcciones de compilación reportadas
-Se corrigió el contexto al generar el nombre del archivo de exportación CANBUS y se retiró `soTimeout` de `BluetoothSocket`, sustituyéndolo por una lectura con espera acotada. Estas correcciones no equivalen a una compilación verificada; compila en Android Studio y comparte el siguiente error completo si aparece.
+## CANBUS integrado y OBD2 no son lo mismo
 
+- **CANBUS integrado**: decodificador de la radio y su MCU; requiere la interfaz XY-AUTO concreta.
+- **OBD2 externo**: cliente ELM327 Bluetooth para PIDs estándar; requiere adaptador emparejado.
 
-## SDK objetivo
-El proyecto compila contra SDK 35 y declara `targetSdk = 35`. El mínimo sigue siendo Android 8 (API 26), por lo que la radio Android 11 cumple el mínimo técnico de instalación. El cambio de target puede modificar algunos comportamientos del sistema en versiones Android recientes; la interfaz y permisos deben validarse en el dispositivo final.
+Los perfiles ELM327 no cambian la configuración del decodificador CANBUS de fábrica.
+
+## Funciones aún dependientes de hardware o integración adicional
+
+- Lectura y decodificación completa de señales del vehículo (puertas, climatización, mandos, velocidad, etc.).
+- Motor de mapas offline y alertas propias de carretera/tráfico.
+- Integración multimedia con apps que no expongan MediaSession/intents.
+- Widgets avanzados, escritorios redimensionables y catálogo completo de iconos/sonidos.
+
+Consulta `PROJECT_STATUS.txt` para el estado y las limitaciones técnicas.

@@ -7,6 +7,12 @@ import android.bluetooth.BluetoothDevice
 import android.os.Build
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.os.Environment
+import java.util.zip.ZipInputStream
+import java.io.File
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
@@ -45,6 +51,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var player: MediaPlayer? = null
     private var tracks = mutableListOf<Track>()
     private var currentTrack = -1
+    private var radioInfo: RadioCanBusInfo? = null
+    private var radioCanBusSnapshot = RadioCanBusSnapshot(null, 0, 0, "Sin tramas recibidas")
+    private val radioCanBusMonitor = RadioCanBusMonitor { snapshot ->
+        radioCanBusSnapshot = snapshot
+        if (::status.isInitialized) status.text = "CANBUS · ${snapshot.connected?.let { if (it) "conectado" else "sin conexión" } ?: "esperando estado"} · RX ${snapshot.rxFrames}"
+    }
+    private val voiceReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                VoskWakeService.ACTION_COMMAND -> intent.getStringExtra(VoskWakeService.EXTRA_COMMAND)?.let { handleCommand(it) }
+                VoskWakeService.ACTION_STATUS -> intent.getStringExtra(VoskWakeService.EXTRA_STATUS)?.let { statusOrToast(it) }
+            }
+        }
+    }
     private var obd2Client: Obd2Client? = null
     private lateinit var root: LinearLayout
     private lateinit var body: LinearLayout
@@ -55,99 +75,419 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         themeIndex = prefs.getInt("theme",0).coerceIn(0,themes.lastIndex)
-        page = prefs.getInt("page",0).coerceIn(0,2)
+        page = prefs.getInt("page",0).coerceIn(0,5)
         tts = TextToSpeech(this,this)
+        radioInfo = RadioCanBusDetector.detect(this)
+        val voiceFilter = IntentFilter().apply { addAction(VoskWakeService.ACTION_COMMAND); addAction(VoskWakeService.ACTION_STATUS) }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(voiceReceiver, voiceFilter, Context.RECEIVER_NOT_EXPORTED)
+        else { @Suppress("DEPRECATION") registerReceiver(voiceReceiver, voiceFilter) }
+        val canFilter = IntentFilter().apply {
+            addAction(RadioCanBusMonitor.ACTION_CONNECTION); addAction(RadioCanBusMonitor.ACTION_RX)
+            addAction(RadioCanBusMonitor.ACTION_TX); addAction(RadioCanBusMonitor.ACTION_SECONDARY)
+        }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(radioCanBusMonitor, canFilter, Context.RECEIVER_EXPORTED)
+        else { @Suppress("DEPRECATION") registerReceiver(radioCanBusMonitor, canFilter) }
         render()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent?.action == VoskWakeService.ACTION_COMMAND) {
+            intent.getStringExtra(VoskWakeService.EXTRA_COMMAND)?.let { handleCommand(it) }
+        }
     }
 
     override fun onInit(code: Int) {
         if (code == TextToSpeech.SUCCESS) {
             val result = tts?.setLanguage(Locale("es","ES"))
+            applyPreferredTtsVoice()
             if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED)
-                statusOrToast("El motor de voz no tiene español instalado")
+                statusOrToast("El motor TTS no tiene español instalado")
         }
     }
 
     private fun render() {
-        val th=themes[themeIndex]
-        root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(14),dp(10),dp(14),dp(10)); setBackgroundColor(th.bg) }
+        val th = themes[themeIndex]
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(8))
+            setBackgroundColor(th.bg)
+        }
         applySavedWallpaper()
-        header=TextView(this).apply { text="CARLAUNCHER PRO  •  ${th.name}"; textSize=18f; setTextColor(Color.WHITE); setPadding(dp(4),dp(6),dp(4),dp(12)) }
-        root.addView(header)
-        val top=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; orientation=LinearLayout.HORIZONTAL }
-        val clock=TextView(this).apply { text=java.text.SimpleDateFormat("HH:mm",Locale.getDefault()).format(java.util.Date()); textSize=34f; setTextColor(Color.WHITE); gravity=Gravity.CENTER; layoutParams=LinearLayout.LayoutParams(0,dp(62),1f) }
-        top.addView(clock)
-        val date=TextView(this).apply { text=java.text.SimpleDateFormat("EEE, d MMM",Locale("es","ES")).format(java.util.Date()); textSize=14f; setTextColor(Color.LTGRAY); gravity=Gravity.CENTER; layoutParams=LinearLayout.LayoutParams(0,dp(62),1f) }
-        top.addView(date); root.addView(top)
-        status=TextView(this).apply { text="Listo · Android ${android.os.Build.VERSION.RELEASE}"; textSize=12f; setTextColor(Color.LTGRAY); gravity=Gravity.CENTER; setPadding(0,dp(4),0,dp(8)) }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brand.addView(TextView(this).apply {
+            text = "CARLAUNCHER  PRO"; textSize = 17f; letterSpacing = .12f
+            setTextColor(Color.WHITE); setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        brand.addView(TextView(this).apply {
+            text = "SMART DRIVE INTERFACE"; textSize = 9f; letterSpacing = .18f
+            setTextColor(Color.rgb(112, 166, 207))
+        })
+        top.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(TextView(this).apply {
+            text = java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date())
+            textSize = 25f; setTextColor(Color.WHITE); setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        root.addView(top)
+        status = TextView(this).apply {
+            text = "CARLAUNCHER PRO  ·  ANDROID ${Build.VERSION.RELEASE}  ·  ${themes[themeIndex].name.uppercase(Locale("es", "ES"))}"
+            textSize = 10f; letterSpacing = .08f; setTextColor(Color.rgb(129, 151, 174))
+            setPadding(0, dp(7), 0, dp(10))
+        }
         root.addView(status)
-        val scroll=ScrollView(this); body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
-        scroll.addView(body); root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        when(page) { 0 -> home(); 1 -> musicPage(); 2 -> toolsPage() }
-        val nav=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER }
-        listOf("Inicio","Música","Vehículo").forEachIndexed { i,label ->
-            val b=Button(this).apply { text=label; setOnClickListener { page=i; prefs.edit().putInt("page",i).apply(); render() } }
-            nav.addView(b,LinearLayout.LayoutParams(0,dp(52),1f))
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0,0,0,dp(8)) }
+        scroll.addView(body)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        when (page) {
+            0 -> home()
+            1 -> navigationPage()
+            2 -> musicPage()
+            3 -> toolsPage()
+            4 -> assistantPage()
+            else -> settingsPage()
+        }
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            setPadding(0, dp(7), 0, dp(2))
+            setBackgroundColor(themes[themeIndex].panel)
+        }
+        val navItems = listOf("⌂\nINICIO", "➤\nMAPA", "♫\nMÚSICA", "◈\nCOCHE", "◉\nVOZ", "⚙\nAJUSTES")
+        navItems.forEachIndexed { i, label ->
+            val selected = page == i
+            nav.addView(TextView(this).apply {
+                text = label; gravity = Gravity.CENTER; textSize = 10f
+                setTextColor(if (selected) themes[themeIndex].accent else Color.rgb(139, 158, 180))
+                setPadding(dp(2), dp(6), dp(2), dp(6))
+                setOnClickListener { page = i; prefs.edit().putInt("page", i).apply(); render() }
+            }, LinearLayout.LayoutParams(0, dp(48), 1f))
         }
         root.addView(nav)
-        val mic=Button(this).apply { text="🎙  HABLAR"; textSize=16f; setTextColor(Color.WHITE); setBackgroundColor(th.accent); setOnClickListener { startVoice() } }
-        root.addView(mic,LinearLayout.LayoutParams(-1,dp(58)))
         setContentView(root)
     }
 
-    private fun home() {
-        val actions=listOf(
-            "Navegación" to { openMaps() }, "Teléfono" to { openDialer() },
-            "Música" to { page=1; render() }, "Aplicaciones" to { showApps() },
-            "Diagnóstico OBD2" to { diagnostic() }, "Configurar CANBUS" to { canbusSettings() }, "Perfiles CANBUS" to { selectCanbusProfile() }, "Mantenimiento" to { maintenance() },
-            "Temas" to { chooseTheme() }, "Fotos / fondo" to { chooseWallpaper() },
-            "Widgets" to { widgets() }, "Ajustes Android" to { startActivity(Intent(Settings.ACTION_SETTINGS)) }
-        )
-        val grid=GridLayout(this).apply { columnCount=2 }
-        actions.forEach { (label,fn) ->
-            val b=Button(this).apply { text=label; textSize=14f; setOnClickListener { fn() } }
-            val lp=GridLayout.LayoutParams().apply { width=0; height=dp(68); columnSpec=GridLayout.spec(GridLayout.UNDEFINED,1f); setMargins(dp(3),dp(3),dp(3),dp(3)) }
-            grid.addView(b,lp)
+    private fun section(title: String, subtitle: String? = null) {
+        body.addView(TextView(this).apply {
+            text = title.uppercase(Locale("es","ES")); textSize = 11f; letterSpacing = .13f
+            setTextColor(Color.rgb(80, 190, 255)); setPadding(dp(2), dp(15), 0, dp(5))
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        if (subtitle != null) body.addView(TextView(this).apply {
+            text = subtitle; textSize = 12f; setTextColor(Color.rgb(144, 163, 184))
+            setPadding(dp(2), 0, 0, dp(8))
+        })
+    }
+
+    private fun card(title: String, detail: String, accent: Int = Color.rgb(48, 166, 232)): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(themes[themeIndex].panel); cornerRadius = dp(15).toFloat()
+                setStroke(dp(1), themes[themeIndex].accent)
+            }
         }
-        body.addView(grid)
-        val pageRow=LinearLayout(this).apply { gravity=Gravity.CENTER }
-        (0..2).forEach { n -> pageRow.addView(Button(this).apply { text="Escritorio ${n+1}"; setOnClickListener { prefs.edit().putInt("desktop",n).apply(); status.text="Escritorio ${n+1} seleccionado" } }) }
-        body.addView(pageRow)
-        body.addView(infoPanel("ESTADO DEL VEHÍCULO","OBD2: sin adaptador conectado\nGPS: disponible según permisos y receptor\nBluetooth: audio gestionado por Android\nCANBUS: requiere interfaz y protocolo compatibles"))
+        box.addView(TextView(this).apply {
+            text = title; textSize = 14f; setTextColor(Color.WHITE)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        box.addView(TextView(this).apply {
+            text = detail; textSize = 11f; setTextColor(Color.rgb(154, 174, 195))
+            setPadding(0, dp(5), 0, 0)
+        })
+        return box
+    }
+
+    private fun tile(label: String, detail: String, icon: String, action: () -> Unit) {
+        val item = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            setPadding(dp(8), dp(12), dp(8), dp(12))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(themes[themeIndex].panel); cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), themes[themeIndex].accent)
+            }
+            setOnClickListener { action() }
+        }
+        item.addView(TextView(this).apply {
+            text = icon; textSize = 25f; gravity = Gravity.CENTER
+            setTextColor(themes[themeIndex].accent)
+        })
+        item.addView(TextView(this).apply {
+            text = label; textSize = 12f; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE); setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        item.addView(TextView(this).apply {
+            text = detail; textSize = 9f; gravity = Gravity.CENTER
+            setTextColor(Color.rgb(139, 158, 180))
+        })
+        val lp = GridLayout.LayoutParams().apply {
+            width = 0; height = dp(104); columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+            setMargins(dp(4), dp(4), dp(4), dp(4))
+        }
+        tileGrid.addView(item, lp)
+    }
+
+    private lateinit var tileGrid: GridLayout
+
+    private fun home() {
+        section("Panel de conducción", "${themes[themeIndex].name} · acceso rápido a los sistemas principales")
+        val signature = when (themeIndex) {
+            0 -> "✦  COMIC DRIVE  ·  COLORES POP  ·  ESTILO CARTOON ORIGINAL"
+            1 -> "✧  DEEP SPACE  ·  CONSTELACIONES  ·  ÓRBITAS"
+            2 -> "⚙  ENGINE LAB  ·  METAL  ·  MECÁNICA"
+            3 -> "◆  MOTORSPORT  ·  CARBONO  ·  ALTO CONTRASTE"
+            4 -> "♡  SOFT DRIVE  ·  TONOS ROSA  ·  LÍNEAS SUAVES"
+            else -> "▧  TU ESPACIO  ·  FONDO FOTOGRÁFICO  ·  COLORES EDITABLES"
+        }
+        body.addView(TextView(this).apply { text = signature; textSize = 9f; letterSpacing = .08f; setTextColor(th.accent); setPadding(dp(4), dp(3), 0, dp(8)) })
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(17), dp(16), dp(17))
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(th.accent, th.panel)
+            ).apply { cornerRadius = dp(20).toFloat() }
+        }
+        val speed = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        speed.addView(TextView(this).apply {
+            text = "—"; textSize = 46f; setTextColor(Color.WHITE)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        speed.addView(TextView(this).apply {
+            text = "km/h  ·  GPS NO CONECTADO"; textSize = 9f
+            setTextColor(Color.rgb(150, 203, 231))
+        })
+        hero.addView(speed, LinearLayout.LayoutParams(0, -2, 1f))
+        val divider = View(this).apply { setBackgroundColor(Color.rgb(61, 110, 145)) }
+        hero.addView(divider, LinearLayout.LayoutParams(dp(1), dp(58)))
+        hero.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(15), 0, 0, 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "VEHÍCULO"; textSize = 9f; setTextColor(Color.rgb(150,203,231))
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "SEAT Altea XL"; textSize = 15f; setTextColor(Color.WHITE)
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "OBD2 pendiente de conexión"; textSize = 10f
+                setTextColor(Color.rgb(186,197,210))
+            })
+        })
+        body.addView(hero)
+        section("Tus funciones")
+        tileGrid = GridLayout(this).apply { columnCount = 3 }
+        tile("Navegación", "Mapas y rutas", "➤") { page=1; render() }
+        tile("Música", "Biblioteca y USB", "♫") { page=2; render() }
+        tile("Asistente", "Control por voz", "◉") { page=4; render() }
+        tile("Vehículo", "OBD2 y CANBUS", "◈") { page=3; render() }
+        tile("Mantenimiento", "Revisiones y km", "▤") { maintenance() }
+        tile("Aplicaciones", "Abrir apps", "▦") { showApps() }
+        body.addView(tileGrid)
+        section("Estado de sistemas")
+        body.addView(card("Diagnóstico del vehículo",
+            "CANBUS radio: ${radioCanBusSnapshot.connected?.let { if (it) "enlace activo" else "sin enlace" } ?: "esperando estado"}\nOBD2 externo: ${if (obd2Client == null) "sin adaptador" else "conectado"}\nNo se muestran valores simulados."))
+        body.addView(card("Multimedia",
+            if (currentTrack in tracks.indices) "En reproducción: ${tracks[currentTrack].title}" else "Sin reproducción activa · Biblioteca local disponible"))
+        body.addView(card("Personalización", "Tema: ${themes[themeIndex].name} · Fondo y apariencia configurables"))
+    }
+
+    private fun navigationPage() {
+        section("Navegación", "Elige tu aplicación de mapas. La ruta se calcula en el proveedor seleccionado.")
+        body.addView(card("Google Maps", "Navegación conectada, tráfico y búsqueda de destinos."))
+        body.addView(Button(this).apply { text="ABRIR GOOGLE MAPS"; setOnClickListener { openMaps() } })
+        body.addView(card("Waze", "Avisos colaborativos y navegación si está instalada."))
+        body.addView(Button(this).apply {
+            text="ABRIR WAZE"
+            setOnClickListener {
+                val launch = packageManager.getLaunchIntentForPackage("com.waze")
+                if (launch != null) startActivity(launch) else statusOrToast("Waze no está instalado")
+            }
+        })
+        body.addView(card("Mapas sin conexión", "La interfaz reserva este espacio para un motor offline. No se mostrarán mapas ni rutas ficticias mientras no esté integrado el proveedor de cartografía."))
     }
 
     private fun musicPage() {
-        body.addView(infoPanel("BIBLIOTECA MUSICAL","Reproduce archivos de audio accesibles en el dispositivo o seleccionados desde USB. El audio Bluetooth se controla mediante la aplicación o sesión multimedia del teléfono/radio."))
-        val row=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
-        row.addView(Button(this).apply { text="Buscar música"; setOnClickListener { requestMusic() } },LinearLayout.LayoutParams(0,dp(52),1f))
-        row.addView(Button(this).apply { text="Abrir USB"; setOnClickListener { pickAudioFiles() } },LinearLayout.LayoutParams(0,dp(52),1f))
+        section("Centro multimedia", "Biblioteca local, archivos USB y control de reproducción")
+        val now = if (currentTrack in tracks.indices) tracks[currentTrack] else null
+        body.addView(card("REPRODUCIENDO AHORA",
+            now?.let { "${it.title}\\n${it.artist}" } ?: "Selecciona una canción de tu biblioteca"))
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(Button(this).apply { text="⟲ ESCANEAR"; setOnClickListener { requestMusic() } }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        row.addView(Button(this).apply { text="USB / ARCHIVOS"; setOnClickListener { pickAudioFiles() } }, LinearLayout.LayoutParams(0, dp(48), 1f))
         body.addView(row)
-        body.addView(Button(this).apply { text="Escanear biblioteca interna"; setOnClickListener { scanMusic() } },LinearLayout.LayoutParams(-1,dp(50)))
-        val controls=LinearLayout(this).apply { gravity=Gravity.CENTER }
-        controls.addView(Button(this).apply { text="Anterior"; setOnClickListener { playAt((currentTrack-1).coerceAtLeast(0)) } })
+        val controls = LinearLayout(this).apply { gravity=Gravity.CENTER; orientation=LinearLayout.HORIZONTAL }
+        controls.addView(Button(this).apply { text="◀"; setOnClickListener { if(tracks.isNotEmpty()) playAt((currentTrack-1).coerceAtLeast(0)) } })
         controls.addView(Button(this).apply { text="▶ / ❚❚"; setOnClickListener { togglePlayback() } })
-        controls.addView(Button(this).apply { text="Siguiente"; setOnClickListener { playAt((currentTrack+1).coerceAtMost(tracks.lastIndex)) } })
+        controls.addView(Button(this).apply { text="▶▶"; setOnClickListener { if(tracks.isNotEmpty()) playAt((currentTrack+1).coerceAtMost(tracks.lastIndex)) } })
         body.addView(controls)
-        tracks.forEachIndexed { i,t ->
-            val b=Button(this).apply { text="${t.title}\n${t.artist}"; textSize=12f; setOnClickListener { playAt(i) } }
-            body.addView(b,LinearLayout.LayoutParams(-1,dp(56)))
+        section("Biblioteca", "${tracks.size} pistas disponibles")
+        tracks.forEachIndexed { i, t ->
+            val rowTrack = card(t.title, t.artist)
+            rowTrack.setOnClickListener { playAt(i) }
+            body.addView(rowTrack)
         }
-        if(tracks.isEmpty()) body.addView(infoPanel("SIN CANCIONES CARGADAS","Pulsa «Escanear biblioteca interna» o «Abrir USB» para seleccionar archivos."))
+        if (tracks.isEmpty()) body.addView(card("Biblioteca vacía", "Escanea el almacenamiento o selecciona archivos de una unidad USB para empezar."))
+        body.addView(card("Fuentes externas", "Spotify, radio y audio Bluetooth se abren y controlan mediante sus aplicaciones o sesiones multimedia compatibles."))
     }
 
     private fun toolsPage() {
-        val activeCan = CanBusProfiles.load(this)
-        val activeProtocol = CanBusProfiles.protocols.firstOrNull { it.code == activeCan.protocolCode }?.label ?: "Protocolo ${activeCan.protocolCode}"
-        body.addView(infoPanel("VEHÍCULO","Perfil CANBUS: ${activeCan.name}\nVehículo: ${activeCan.make} ${activeCan.model} ${activeCan.year}\nProtocolo: $activeProtocol\n\nNo se muestran valores ficticios. Las lecturas aparecen únicamente con una conexión OBD2 válida."))
-        body.addView(Button(this).apply { text="Diagnóstico OBD2"; setOnClickListener { diagnostic() } })
-        body.addView(Button(this).apply { text="Configurar CANBUS"; setOnClickListener { canbusSettings() } })
-        body.addView(Button(this).apply { text="Seleccionar perfil de vehículo"; setOnClickListener { selectCanbusProfile() } })
-        body.addView(Button(this).apply { text="Importar perfil CANBUS"; setOnClickListener { importCanbusProfile() } })
-        body.addView(Button(this).apply { text="Exportar perfil CANBUS"; setOnClickListener { exportCanbusProfile() } })
-        body.addView(Button(this).apply { text="Duplicar perfil CANBUS activo"; setOnClickListener { duplicateCanbusProfile() } })
-        body.addView(Button(this).apply { text="Mantenimiento y revisiones"; setOnClickListener { maintenance() } })
-        body.addView(Button(this).apply { text="Abrir navegación"; setOnClickListener { openMaps() } })
-        body.addView(Button(this).apply { text="Aplicaciones instaladas"; setOnClickListener { showApps() } })
+        val active = CanBusProfiles.load(this)
+        val protocol = CanBusProfiles.protocols.firstOrNull { it.code == active.protocolCode }?.label ?: "Protocolo ${active.protocolCode}"
+        section("Centro del vehículo", "Diagnóstico y mantenimiento")
+        body.addView(card("PERFIL OBD2 / ELM327 ACTIVO", "${active.name}\\n${active.make} ${active.model} ${active.year}\\n$protocol"))
+        body.addView(card("OBD2 EXTERNO · ELM327", if (obd2Client == null) "Sin conexión. Empareja un adaptador ELM327 Bluetooth para consultar parámetros reales." else "Conexión OBD2 iniciada. Los valores se muestran al recibirse."))
+        body.addView(Button(this).apply { text="CONECTAR / DIAGNOSTICAR OBD2"; setOnClickListener { diagnostic() } })
+        section("CANBUS integrado de la radio", "Perfil leído de la configuración facilitada y propiedades visibles del firmware")
+        body.addView(card("CAN PRO V9.0.6 · XY-AUTO", (radioInfo ?: RadioCanBusDetector.detect(this)).summary() + "\n\n" + radioCanBusSnapshot.describe()))
+        body.addView(Button(this).apply { text="VOLVER A DETECTAR CANBUS"; setOnClickListener { radioInfo = RadioCanBusDetector.detect(this@MainActivity); detectRadioCanBus() } })
+        body.addView(Button(this).apply { text="ABRIR CONFIGURACIÓN CANBUS DE FÁBRICA"; setOnClickListener { openFactoryCanBusSettings() } })
+        body.addView(Button(this).apply { text="ACTIVAR MONITOR DE TRAMAS CANBUS"; setOnClickListener { setCanBusTrace(true) } })
+        body.addView(Button(this).apply { text="DETENER MONITOR DE TRAMAS"; setOnClickListener { setCanBusTrace(false) } })
+        body.addView(Button(this).apply { text="CONFIGURAR PERFIL OBD2 / ELM327"; setOnClickListener { canbusSettings() } })
+        body.addView(Button(this).apply { text="PERFILES OBD2 / ELM327"; setOnClickListener { selectCanbusProfile() } })
+        body.addView(Button(this).apply { text="IMPORTAR PERFIL"; setOnClickListener { importCanbusProfile() } })
+        body.addView(Button(this).apply { text="EXPORTAR PERFIL"; setOnClickListener { exportCanbusProfile() } })
+        body.addView(Button(this).apply { text="MANTENIMIENTO Y REVISIONES"; setOnClickListener { maintenance() } })
+        body.addView(card("Compatibilidad", "Los perfiles ELM327 configuran únicamente OBD-II externo. El CANBUS integrado se consulta por la interfaz XY-AUTO de fábrica y sus broadcasts, si el firmware los permite."))
+    }
+
+    private fun assistantPage() {
+        section("Asistente de voz", "Control manos libres · Español")
+        val orb = LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER
+            setPadding(dp(16), dp(25), dp(16), dp(25))
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(14,68,103), Color.rgb(25,34,72))
+            ).apply { cornerRadius=dp(22).toFloat() }
+        }
+        orb.addView(TextView(this).apply {
+            text="◉"; textSize=64f; gravity=Gravity.CENTER; setTextColor(Color.rgb(82,202,255))
+        })
+        orb.addView(TextView(this).apply {
+            text="HOLA, COCHE"; textSize=18f; gravity=Gravity.CENTER
+            setTextColor(Color.WHITE); setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        orb.addView(TextView(this).apply {
+            text="Pulsa para hablar"; textSize=12f; gravity=Gravity.CENTER
+            setTextColor(Color.rgb(171,201,222))
+        })
+        orb.setOnClickListener { startVoice() }
+        body.addView(orb)
+        body.addView(Button(this).apply {
+            text="🎙  HABLAR AHORA"; setOnClickListener { startVoice() }
+        })
+        val modelPath = getSharedPreferences("carlauncher_voice", MODE_PRIVATE).getString("model_path", null)
+        body.addView(card("Reconocimiento offline propio", if (modelPath != null && File(modelPath, "conf").exists()) "Modelo español instalado. Activación por frase disponible." else "Sin modelo acústico instalado. Importa un modelo Vosk español para activar escucha offline."))
+        body.addView(Button(this).apply { text="IMPORTAR MODELO ESPAÑOL OFFLINE"; setOnClickListener { importVoskModel() } })
+        body.addView(Button(this).apply { text="ACTIVAR ESCUCHA CONTINUA · FRASE CONFIGURABLE"; setOnClickListener { startVoskWake() } })
+        body.addView(Button(this).apply { text="DETENER ESCUCHA CONTINUA"; setOnClickListener { stopVoskWake() } })
+        section("Comandos disponibles")
+        body.addView(card("Navegación", "«Abre navegación» · «Abre Waze»"))
+        body.addView(card("Multimedia", "«Abre música» · «Pausa» · «Siguiente» · «Anterior»"))
+        body.addView(card("Vehículo", "«Diagnóstico» · «Mantenimiento» · «Configurar CANBUS»"))
+        body.addView(card("Apariencia", "«Tema espacial» · «Tema automoción» · «Tema femenino»"))
+        body.addView(card("Configuración de voz", "Asistente: ${prefs.getString("assistant_name", "Coche")} · Activación: ${prefs.getString("wake_phrase", "Hola, coche")} · Voz: ${prefs.getString("voice_gender", "Automática")} · Estilo: ${prefs.getString("voice_style", "Neutra")}"))
+        body.addView(Button(this).apply { text="PERSONALIZAR ASISTENTE Y COMANDOS"; setOnClickListener { voiceSettings() } })
+    }
+
+    private fun settingsPage() {
+        section("Personalización", "Configura el aspecto y el comportamiento del launcher")
+        body.addView(card("Apariencia actual", themes[themeIndex].name))
+        body.addView(Button(this).apply { text="SELECCIONAR TEMA"; setOnClickListener { chooseTheme() } })
+        body.addView(Button(this).apply { text="ELEGIR FOTOGRAFÍA DE FONDO"; setOnClickListener { chooseWallpaper() } })
+        body.addView(Button(this).apply { text="ESCRITORIOS Y WIDGETS"; setOnClickListener { widgets() } })
+        section("Sistema")
+        body.addView(card("CANBUS DE FÁBRICA", (radioInfo ?: RadioCanBusDetector.detect(this)).summary() + "\n\n" + radioCanBusSnapshot.describe()))
+        body.addView(Button(this).apply { text="DETECTAR CANBUS DE LA RADIO"; setOnClickListener { radioInfo = RadioCanBusDetector.detect(this@MainActivity); detectRadioCanBus() } })
+        body.addView(Button(this).apply { text="ABRIR CONFIGURACIÓN CANBUS ORIGINAL"; setOnClickListener { openFactoryCanBusSettings() } })
+        body.addView(Button(this).apply { text="ACTIVAR MONITOR DE TRAMAS"; setOnClickListener { setCanBusTrace(true) } })
+        body.addView(Button(this).apply { text="DETENER MONITOR DE TRAMAS"; setOnClickListener { setCanBusTrace(false) } })
+        body.addView(Button(this).apply { text="PERFILES OBD2 / ELM327"; setOnClickListener { canbusSettings() } })
+        body.addView(Button(this).apply { text="APLICACIONES INSTALADAS"; setOnClickListener { showApps() } })
+        body.addView(Button(this).apply { text="AJUSTES ANDROID"; setOnClickListener { startActivity(Intent(Settings.ACTION_SETTINGS)) } })
+        body.addView(card("Información de la aplicación", "CarLauncher Pro · Android 11 o superior\nDiseño adaptado a pantallas de radio 1024 × 600."))
+    }
+
+    private fun voiceSettings() {
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(6), dp(14), dp(4)) }
+        fun field(hintText: String, key: String, default: String) = EditText(this).apply {
+            hint = hintText; setText(prefs.getString(key, default)); textSize = 14f
+        }
+        val assistantName = field("Nombre del asistente", "assistant_name", "Coche")
+        val wake = field("Frase de activación", "wake_phrase", "Hola, coche")
+        val genderOptions = listOf("Automática", "Femenina", "Masculina")
+        val gender = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, genderOptions)
+            setSelection(genderOptions.indexOf(prefs.getString("voice_gender", "Automática")).coerceAtLeast(0))
+        }
+        val styleOptions = listOf("Neutra", "Cercana", "Seria", "Deportiva", "Divertida")
+        val style = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, styleOptions)
+            setSelection(styleOptions.indexOf(prefs.getString("voice_style", "Neutra")).coerceAtLeast(0))
+        }
+        val commands = EditText(this).apply {
+            hint = "frase = acción\nEjemplo: pon música = música\nUna regla por línea"
+            setText(prefs.getString("voice_custom_commands", "")); minLines = 4; textSize = 12f
+        }
+        panel.addView(TextView(this).apply { text = "NOMBRE"; setTextColor(Color.LTGRAY) }); panel.addView(assistantName)
+        panel.addView(TextView(this).apply { text = "FRASE DE ACTIVACIÓN"; setTextColor(Color.LTGRAY) }); panel.addView(wake)
+        panel.addView(TextView(this).apply { text = "VOZ ESPAÑOLA DISPONIBLE EN EL MOTOR TTS"; setTextColor(Color.LTGRAY) }); panel.addView(gender)
+        panel.addView(TextView(this).apply { text = "PERSONALIDAD"; setTextColor(Color.LTGRAY) }); panel.addView(style)
+        panel.addView(TextView(this).apply { text = "COMANDOS PERSONALIZADOS"; setTextColor(Color.LTGRAY) }); panel.addView(commands)
+        AlertDialog.Builder(this).setTitle("Configurar asistente propio").setView(ScrollView(this).apply { addView(panel) })
+            .setPositiveButton("Guardar") { _, _ ->
+                prefs.edit().putString("assistant_name", assistantName.text.toString().ifBlank { "Coche" })
+                    .putString("wake_phrase", wake.text.toString().ifBlank { "Hola, coche" })
+                    .putString("voice_gender", gender.selectedItem.toString())
+                    .putString("voice_style", style.selectedItem.toString())
+                    .putString("voice_custom_commands", commands.text.toString()).apply()
+                applyPreferredTtsVoice(); render()
+            }.setNeutralButton("Probar voz") { _, _ -> say("Hola, soy ${assistantName.text}. Estoy preparada.") }
+            .setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun applyPreferredTtsVoice() {
+        val engine = tts ?: return
+        val wanted = prefs.getString("voice_gender", "Automática") ?: "Automática"
+        val voices = engine.voices?.filter { it.locale.language == "es" } ?: emptyList()
+        val selected = when (wanted) {
+            "Femenina" -> voices.firstOrNull { it.name.contains("female", true) || it.name.contains("woman", true) }
+            "Masculina" -> voices.firstOrNull { it.name.contains("male", true) || it.name.contains("man", true) }
+            else -> null
+        }
+        if (selected != null) engine.voice = selected
+    }
+
+    private fun detectRadioCanBus() {
+        radioInfo = RadioCanBusDetector.detect(this)
+        val report = radioInfo!!.summary()
+        AlertDialog.Builder(this).setTitle("Identificación del CANBUS integrado")
+            .setMessage(report + "\n\nLa detección de plataforma y del paquete no lee las tramas del vehículo. Para eso se necesita la interfaz propietaria del decodificador/MCU de este firmware.")
+            .setPositiveButton("Aceptar", null).show()
+    }
+
+    private fun setCanBusTrace(enabled: Boolean) {
+        val receivers = listOf("com.xygala.canbus", "com.kyhero.car.myhost", "com.kyhero.car.myhost2")
+        runCatching {
+            receivers.forEach { pkg ->
+                sendBroadcast(Intent("com.xygala.canbus.printdata").setPackage(pkg).putExtra("isStart", enabled))
+            }
+        }.onSuccess {
+            statusOrToast(if (enabled) "Solicitud de monitor CAN enviada a los componentes XY-AUTO visibles" else "Solicitud de parada del monitor CAN enviada")
+        }.onFailure { statusOrToast("No se pudo solicitar el monitor CAN: ${it.localizedMessage}") }
+    }
+
+    private fun openFactoryCanBusSettings() {
+        val launch = packageManager.getLaunchIntentForPackage("com.xygala.canbus")
+            ?: packageManager.getLaunchIntentForPackage("com.kyhero.car.myhost")
+            ?: packageManager.getLaunchIntentForPackage("com.kyhero.car.myhost2")
+            ?: packageManager.getLaunchIntentForPackage("com.xyauto.Settings")
+        if (launch != null) runCatching { startActivity(launch) }
+            .onFailure { statusOrToast("No se pudo abrir CANBUS de fábrica: ${it.localizedMessage}") }
+        else statusOrToast("Android no encuentra la aplicación CANBUS de fábrica. Puede estar integrada en Ajustes del fabricante.")
     }
 
     private fun infoPanel(title:String, message:String): TextView = TextView(this).apply {
@@ -319,7 +659,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val labels = profiles.map { p ->
             "${p.name} · ${p.make} ${p.model} ${p.year} · ${CanBusProfiles.protocols.firstOrNull { it.code == p.protocolCode }?.label ?: "Protocolo ${p.protocolCode}"}"
         }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Perfiles CANBUS guardados")
+        AlertDialog.Builder(this).setTitle("Perfiles OBD2 / ELM327 guardados")
             .setItems(labels) { _, index ->
                 CanBusProfiles.activate(this, profiles[index])
                 statusOrToast("Perfil activo: ${profiles[index].name}. Reconecta el adaptador para aplicarlo.")
@@ -384,7 +724,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             textSize = 12f; setTextColor(Color.LTGRAY); setPadding(0, dp(8), 0, dp(8))
         })
         val scroll = ScrollView(this).apply { addView(panel) }
-        AlertDialog.Builder(this).setTitle("Configuración CANBUS / OBD-II")
+        AlertDialog.Builder(this).setTitle("Configuración OBD2 / ELM327")
             .setView(scroll)
             .setPositiveButton("Guardar perfil") { _, _ ->
                 val h = header.text.toString().trim().replace(" ", "").uppercase()
@@ -402,7 +742,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     txHeader = h, rxFilter = f
                 )
                 CanBusProfiles.save(this, profile)
-                statusOrToast("Perfil CANBUS guardado: ${profile.name}. Reconecta el adaptador para aplicar los cambios.")
+                statusOrToast("Perfil OBD2 guardado: ${profile.name}. Reconecta el ELM327 para aplicar los cambios.")
             }
             .setNeutralButton("Restablecer") { _, _ ->
                 CanBusProfiles.save(this, CanBusProfile())
@@ -473,6 +813,63 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
     private fun openDialer() { try{startActivity(Intent(Intent.ACTION_DIAL))}catch(_:Exception){say("No hay teléfono disponible")} }
 
+    private fun importVoskModel() {
+        stopVoskWake()
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "application/zip" }
+        startActivityForResult(intent, 706)
+    }
+
+    private fun extractVoskModel(uri: Uri) {
+        try {
+            val target = File(filesDir, "vosk-es-model")
+            if (target.exists()) target.deleteRecursively()
+            target.mkdirs()
+            var entries = 0
+            var totalBytes = 0L
+            contentResolver.openInputStream(uri)!!.use { input -> ZipInputStream(input).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    val name = entry.name.replace('\\', '/')
+                    require(!name.startsWith("/") && !name.split('/').contains("..")) { "Ruta no válida en ZIP" }
+                    val out = File(target, name)
+                    if (entry.isDirectory) out.mkdirs() else {
+                        out.parentFile?.mkdirs()
+                        out.outputStream().use { output ->
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                val read = zip.read(buffer)
+                                if (read < 0) break
+                                totalBytes += read
+                                require(totalBytes <= 300L * 1024L * 1024L) { "El modelo supera el límite de 300 MB" }
+                                output.write(buffer, 0, read)
+                            }
+                        }
+                        entries++
+                    }
+                    zip.closeEntry(); entry = zip.nextEntry
+                }
+            } }
+            val modelRoot = if (File(target, "conf").exists()) target else target.listFiles()?.firstOrNull { it.isDirectory && File(it, "conf").exists() }
+                ?: error("No se encuentra la carpeta conf del modelo Vosk")
+            require(File(modelRoot, "am").exists() || File(modelRoot, "graph").exists()) { "El ZIP no parece un modelo Vosk válido" }
+            getSharedPreferences("carlauncher_voice", MODE_PRIVATE).edit().putString("model_path", modelRoot.absolutePath).apply()
+            statusOrToast("Modelo offline importado ($entries archivos)"); render()
+        } catch (e: Exception) { statusOrToast("No se pudo importar el modelo: ${e.localizedMessage}") }
+    }
+
+    private fun startVoskWake() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 707); return
+        }
+        val model = getSharedPreferences("carlauncher_voice", MODE_PRIVATE).getString("model_path", null)
+        if (model.isNullOrBlank() || !File(model, "conf").exists()) { statusOrToast("Primero importa un modelo Vosk español"); return }
+        val intent = Intent(this, VoskWakeService::class.java).putExtra(VoskWakeService.EXTRA_WAKE, prefs.getString("wake_phrase", "Hola, coche"))
+        try { if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent); statusOrToast("Iniciando escucha offline") }
+        catch (e: Exception) { statusOrToast("Android ha bloqueado el micrófono: ${e.localizedMessage}") }
+    }
+
+    private fun stopVoskWake() { stopService(Intent(this, VoskWakeService::class.java)); statusOrToast("Escucha continua detenida") }
+
     private fun startVoice() {
         if(!SpeechRecognizer.isRecognitionAvailable(this)){say("El reconocimiento de voz no está disponible");return}
         if(ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
@@ -498,15 +895,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun handleCommand(raw:String) {
-        val c=raw.lowercase(Locale("es","ES"))
+        val wake = prefs.getString("wake_phrase", "Hola, coche") ?: "Hola, coche"
+        var c = raw.lowercase(Locale("es", "ES")).replace(wake.lowercase(Locale("es", "ES")), "").trim()
+        for (line in prefs.getString("voice_custom_commands", "").orEmpty().lines()) {
+            val parts = line.split("=", limit = 2)
+            if (parts.size == 2 && parts[0].trim().isNotEmpty() && c.contains(parts[0].trim().lowercase(Locale("es", "ES")))) {
+                c = parts[1].trim().lowercase(Locale("es", "ES")); break
+            }
+        }
         when {
-            "inicio" in c || "principal" in c -> {page=0;render();say("Inicio")}
-            "música" in c || "musica" in c || "spotify" in c -> {page=1;render();say("Abriendo música")}
+             "inicio" in c || "principal" in c -> {page=0;render();say("Inicio")}
+            "asistente" in c || "hablar" in c -> {page=4;render();startVoice()}
+            "configuración" in c || "configuracion" in c || "ajustes" in c -> {page=5;render()}
+            "configurar canbus" in c -> canbusSettings()
+            "música" in c || "musica" in c || "spotify" in c -> {page=2;render();say("Abriendo música")}
             "naveg" in c || "mapa" in c -> {openMaps();say("Abriendo navegación")}
             "teléfono" in c || "telefono" in c || "llamar" in c -> openDialer()
             "aplicaciones" in c || "apps" in c -> showApps()
-            "piezas" in c -> applyTheme(2)
-            "diagnóstico" in c || "diagnostico" in c || "motor" in c -> diagnostic()
+            "piezas" in c || "tema motor" in c || "motor" in c && "tema" in c -> applyTheme(2)
+            "diagnóstico" in c || "diagnostico" in c -> diagnostic()
             "mantenimiento" in c || "revisión" in c || "revision" in c -> maintenance()
             "espacio" in c || "espacial" in c -> applyTheme(1)
             "automoción" in c || "automocion" in c -> applyTheme(3)
@@ -522,7 +929,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun applyTheme(n:Int){themeIndex=n.coerceIn(0,themes.lastIndex);prefs.edit().putInt("theme",themeIndex).apply();render();say("Tema ${themes[themeIndex].name} activado")}
-    private fun say(text:String){status.text=text;tts?.speak(text,TextToSpeech.QUEUE_FLUSH,null,"cl-${System.currentTimeMillis()}")}
+    private fun say(text:String){
+        status.text = text
+        val spoken = when (prefs.getString("voice_style", "Neutra")) {
+            "Cercana" -> "De acuerdo. $text"
+            "Seria" -> text
+            "Deportiva" -> "En marcha. $text"
+            "Divertida" -> "¡Vamos allá! $text"
+            else -> text
+        }
+        tts?.speak(spoken,TextToSpeech.QUEUE_FLUSH,null,"cl-${System.currentTimeMillis()}")
+    }
     private fun statusOrToast(text:String){if(::status.isInitialized)status.text=text else Toast.makeText(this,text,Toast.LENGTH_LONG).show()}
     private fun dp(v:Int)=(v*resources.displayMetrics.density).toInt()
 
@@ -538,7 +955,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             try {
                 val profile = CanBusProfiles.load(this)
                 contentResolver.openOutputStream(data.data!!)?.use { it.write(CanBusProfiles.toJson(profile).toByteArray(Charsets.UTF_8)) }
-                statusOrToast("Perfil CANBUS exportado")
+                statusOrToast("Perfil OBD2 exportado")
             } catch (e: Exception) { statusOrToast("No se pudo exportar: ${e.localizedMessage}") }
         } else if (req == 705 && data.data != null) {
             try {
@@ -547,6 +964,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 CanBusProfiles.save(this, profile)
                 statusOrToast("Perfil importado y activado: ${profile.name}")
             } catch (e: Exception) { statusOrToast("No se pudo importar el perfil: ${e.localizedMessage}") }
+        } else if (req == 706 && data.data != null) {
+            extractVoskModel(data.data!!)
         } else if(req==702){
             val picked=mutableListOf<Uri>()
             data.data?.let{picked.add(it)}
@@ -562,11 +981,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onRequestPermissionsResult(req:Int,perms:Array<out String>,results:IntArray){
         super.onRequestPermissionsResult(req,perms,results)
         if(req==501 && results.firstOrNull()==PackageManager.PERMISSION_GRANTED)startVoice()
+        if(req==707 && results.firstOrNull()==PackageManager.PERMISSION_GRANTED)startVoskWake()
         if(req==701 && results.firstOrNull()==PackageManager.PERMISSION_GRANTED)scanMusic()
         if(req==703 && results.firstOrNull()==PackageManager.PERMISSION_GRANTED)diagnostic()
     }
 
     override fun onDestroy(){
+        runCatching { unregisterReceiver(voiceReceiver) }
+        runCatching { unregisterReceiver(radioCanBusMonitor) }
         speech?.destroy(); player?.release(); player=null; obd2Client?.disconnect(); obd2Client=null
         tts?.stop();tts?.shutdown()
         super.onDestroy()

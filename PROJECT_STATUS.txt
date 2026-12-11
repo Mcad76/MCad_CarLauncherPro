@@ -1,38 +1,74 @@
-CarLauncher Pro — estado de esta fuente
+CARLAUNCHER PRO — ESTADO DE ESTA ENTREGA
+========================================
 
-Incluye el módulo inicial de launcher, biblioteca musical local, voz bajo demanda, mantenimiento básico y cliente ELM327 Bluetooth clásico SPP.
+BASE ANDROID
+- Android Studio / Kotlin; applicationId com.carlauncherpro.
+- minSdk 26, targetSdk 35, compileSdk 35, JDK 17, Android Gradle Plugin 8.7.3.
+- Interfaz horizontal para radios 1024x600 y hardware modesto.
+- No se ha compilado en este entorno: no hay Android SDK ni acceso al repositorio de Gradle.
 
-Ampliación CANBUS de esta entrega:
-- Pantalla de configuración dentro de Vehículo.
-- Perfiles múltiples por nombre, marca, modelo, año y motor.
-- Selección de protocolo ELM327: automático, SAE J1850 PWM/VPW, ISO 9141-2, ISO 14230-4 KWP y CAN ISO 15765-4 de 11/29 bits a 500/250 kbit/s, además de SAE J1939.
-- Cabecera de transmisión y filtro de recepción opcionales, con validación de longitud y hexadecimal según protocolo.
-- Guardar, activar, duplicar, importar y exportar perfiles JSON.
-- Al conectar, el cliente aplica el protocolo y los parámetros avanzados seleccionados.
+INTERFAZ Y PERSONALIZACIÓN
+- Seis perfiles seleccionables: Simpsons (estética cartoon original, sin personajes/logos),
+  Espacio, Piezas de motor, Automoción, Femenina y Personalizable.
+- Cada perfil tiene identidad cromática, paneles y firma visual; se puede añadir
+  una fotografía propia como fondo.
+- Secciones Inicio, Mapa, Música, Coche, Voz y Ajustes.
+- La personalización de iconos, sonidos, widgets redimensionables y escritorios
+  completos todavía no está desarrollada al nivel de un launcher comercial.
 
-Límites:
-- No es un decodificador CAN universal ni contiene bases de datos propietarias por marca.
-- Las lecturas siguen limitadas a PIDs OBD-II estándar de solo lectura (RPM, temperatura refrigerante y velocidad) y tensión del adaptador.
-- No lee todavía DTC ni módulos ABS, airbag, climatización, puertas o confort.
-- Requiere adaptador ELM327 Bluetooth clásico SPP compatible. No se ha probado físicamente con el vehículo del usuario.
-- La selección del protocolo no garantiza que el adaptador, ECU o vehículo lo soporten.
-- No se ha ejecutado una compilación Android en este entorno: no hay Android SDK ni Gradle instalados. La revisión de sintaxis Kotlin no sustituye una compilación real.
+ASISTENTE DE VOZ PROPIO
+- Se mantiene el reconocimiento bajo demanda de Android como alternativa.
+- Se integra Vosk Android y un servicio de primer plano que captura audio PCM,
+  detecta una frase de activación editable y entrega el comando a CarLauncher.
+- Para usar escucha offline hay que importar desde la pantalla Voz un ZIP de un
+  modelo Vosk español compatible. El modelo no se incluye en el ZIP de la app.
+- Configuración editable: nombre, frase de activación, voz española disponible
+  en el motor TTS, estilo y alias de comandos (una regla por línea: frase=acción).
+- La voz femenina/masculina depende de las voces instaladas en el motor TTS del
+  dispositivo; no se incluyen imitaciones de personas reales ni paquetes de voz.
+- La escucha permanente necesita permiso de micrófono, notificación visible y
+  que el firmware permita mantener el servicio. El jack debe ser encaminado por
+  Android como entrada de micrófono; no puede forzarse desde una app normal.
+- El servicio requiere pruebas reales de audio y rendimiento en la radio A7.
 
+CANBUS INTEGRADO XY-AUTO
+- La ficha de la radio conserva los datos facilitados: firmware
+  D02022HA16_AHD_00012_V009_HIFI, CAR AUDIO B7.3.7 (X2), CAN Pro V9.0.6
+  (connect), grupo assat / Santana / POLO / LaVida y MCU1 4.4 (X2).
+- Detector de plataforma/paquetes: inspecciona propiedades Android visibles y
+  busca com.xygala.canbus / com.kyhero.car.myhost / com.kyhero.car.myhost2.
+- Lectura opcional de Settings.System `Canset_User` para mostrar el ID de perfil
+  que el firmware tenga seleccionado, si la versión lo expone.
+- Monitor de broadcasts XY-AUTO para estado del enlace y datos RX/TX cuando el
+  firmware los emite: xy.auto.canbus.connectionsta, xy.auto.canbus.rxpduses,
+  xy.auto.canbus.txpduses y canbus.intent.action.msg.tx2.rx2.
+- Controles explícitos para solicitar/inhibir el modo de trazas `com.xygala.canbus.printdata`;
+  no se activa al iniciar la app.
+- No activa automáticamente el modo de trazas ni envía comandos al decodificador.
+  Algunas versiones solo emiten RX cuando hay errores o el modo de depuración
+  está activo; por eso un contador vacío no demuestra que el bus esté inactivo.
+- El servicio canbus_service / android.os.ICanbusService es específico del
+  firmware. No se implementa una llamada Binder especulativa ni se inventan
+  valores de velocidad, puertas, climatización o RPM. Para decodificar señales
+  del coche hace falta validar la interfaz y el mapa de señales del perfil real.
+- Acceso a la pantalla de configuración CANBUS original si el paquete está visible.
 
-AVANCE DE MANTENIMIENTO (no versión final)
-- Registro estructurado local de revisiones: nombre, fecha/km de última revisión y próxima fecha/km.
-- Edición y eliminación de registros; kilometraje actual manual persistente.
-- No se inventan intervalos de fabricante ni se presentan datos OBD2/GPS simulados.
-- Pendiente: avisos programados del sistema, cálculo por fechas robusto, integración de kilometraje OBD2 y pruebas en radio.
+OBD2 EXTERNO
+- Cliente Bluetooth clásico ELM327 para PIDs OBD-II estándar.
+- Sus perfiles/protocolos son independientes del CANBUS integrado de la radio.
+- Requiere adaptador ELM327 emparejado; sin hardware no hay datos reales.
 
+OTRAS FUNCIONES
+- Biblioteca de audio local, selección de archivos/USB y reproducción local.
+- Acceso a Google Maps/Waze si están instalados; no incluye aún motor offline MapLibre.
+- Mantenimiento local con recordatorios e historial básico.
+- No se simulan GPS, tráfico, telemetría ni diagnóstico.
 
-CORRECCIÓN DE COMPILACIÓN (diciembre 2026)
-- MainActivity.kt: el nombre de perfil al exportar CANBUS ahora obtiene el Context explícito de MainActivity y no el Intent receptor del bloque apply.
-- Obd2Client.kt: eliminado soTimeout (no existe en BluetoothSocket Android); lectura sustituida por espera limitada con available() y plazo de 1,8 s.
-- Verificación realizada: revisión estática de las dos líneas reportadas e integridad ZIP. No se ha ejecutado Gradle ni compilación Android en este entorno.
-
-
-CORRECCIÓN LINT RELEASE
-- targetSdk actualizado de 32 a 35 para superar ExpiredTargetSdkVersion; compileSdk ya estaba en 35.
-- minSdk se mantiene en 26, por lo que Android 11 sigue dentro del rango de instalación previsto.
-- Verificación: valor targetSdk y estructura ZIP comprobados. No se ha ejecutado Gradle ni lint en este entorno.
+VALIDACIÓN
+- Incluye scripts gradlew/gradlew.bat que descargan Gradle 8.9 al primer uso;
+  no incluye gradle-wrapper.jar.
+- ZIP verificado estructuralmente; no se ha podido ejecutar Gradle assemble.
+- No se ha probado Vosk, el jack de micrófono, los broadcasts CAN ni el ELM327
+  en la radio física. La compatibilidad final depende de ese ensayo en hardware.
+- Este proyecto es una base avanzada de desarrollo, no un APK compilado ni una
+  certificación de compatibilidad universal.

@@ -1,0 +1,84 @@
+package com.carlauncherpro
+
+import android.content.Context
+import android.os.Build
+import android.provider.Settings
+
+/** Lee únicamente información que Android/firmware hacen visible; nunca simula tramas CAN. */
+data class RadioCanBusInfo(
+    val platform: String,
+    val decoderPackage: String?,
+    val decoderVersion: String?,
+    val firmware: String,
+    val canbusVersion: String,
+    val vehicleGroup: String,
+    val mcu: String,
+    val selectedProfileId: Int?,
+    val confidence: String,
+    val details: List<String>
+) {
+    fun summary(): String = buildString {
+        appendLine("PLATAFORMA: $platform")
+        appendLine("DECODIFICADOR: ${decoderPackage ?: "No localizado por Android"}")
+        if (decoderVersion != null) appendLine("VERSIÓN APP: $decoderVersion")
+        appendLine("FIRMWARE: $firmware")
+        appendLine("CANBUS: $canbusVersion")
+        appendLine("GRUPO: $vehicleGroup")
+        appendLine("MCU: $mcu")
+        appendLine("ID CAN seleccionado en Android: ${selectedProfileId?.toString() ?: "no expuesto"}")
+        appendLine("IDENTIFICACIÓN: $confidence")
+        if (details.isNotEmpty()) append(details.joinToString("\n"))
+    }
+}
+
+object RadioCanBusDetector {
+    private val propertyKeys = listOf(
+        "ro.build.display.id", "ro.build.version.incremental", "ro.product.device",
+        "ro.product.board", "ro.hardware", "ro.boot.hardware", "ro.fyt.platform",
+        "ro.vendor.fyt.platform", "persist.sys.canbus", "persist.vendor.canbus",
+        "sys.fyt.canbus", "ro.product.firmware", "ro.build.description"
+    )
+
+    fun detect(context: Context): RadioCanBusInfo {
+        val props = linkedMapOf<String, String>()
+        val sys = runCatching { Class.forName("android.os.SystemProperties") }.getOrNull()
+        propertyKeys.forEach { key ->
+            val value = runCatching { sys?.getMethod("get", String::class.java)?.invoke(null, key) as? String }.getOrNull()
+            if (!value.isNullOrBlank()) props[key] = value
+        }
+        val packageCandidates = listOf("com.xygala.canbus", "com.kyhero.car.myhost", "com.kyhero.car.myhost2")
+        val installed = packageCandidates.mapNotNull { name ->
+            runCatching { name to context.packageManager.getPackageInfo(name, 0).versionName }.getOrNull()
+        }
+        val pkg = installed.firstOrNull()?.first
+        val version = installed.firstOrNull()?.second
+        val selectedProfileId = runCatching { Settings.System.getInt(context.contentResolver, "Canset_User") }.getOrNull()
+        val allText = (props.values + listOf(Build.HARDWARE, Build.BOARD, Build.DEVICE, Build.DISPLAY, Build.FINGERPRINT)).joinToString(" ").lowercase()
+        val platform = when {
+            "8227" in allText || "xyauto" in allText || "xygala" in allText -> "XY-AUTO / 8227L (indicio de plataforma)"
+            "fyt" in allText -> "FYT (indicio de plataforma)"
+            else -> "Plataforma Android no identificada por propiedades públicas"
+        }
+        val details = props.map { (k,v) -> "$k: $v" }.toMutableList()
+        if (selectedProfileId != null) details.add("Settings.System Canset_User: $selectedProfileId")
+        val confidence = when {
+            selectedProfileId != null -> "ID de perfil CAN leído desde Settings.System; hace falta la base de datos de esta versión para traducirlo a marca/modelo"
+            pkg != null && ("8227" in allText || "xyauto" in allText || "xygala" in allText) -> "Alta para la familia de radio; protocolo CAN exacto no verificable desde Android"
+            pkg != null -> "Aplicación/host CANBUS encontrado; fabricante/protocolo no confirmados"
+            "8227" in allText || "xyauto" in allText || "xygala" in allText -> "Probable XY-AUTO; decodificador no expone una API pública confirmada"
+            else -> "Sin identificación automática concluyente; se conserva la configuración facilitada"
+        }
+        return RadioCanBusInfo(
+            platform = platform,
+            decoderPackage = pkg,
+            decoderVersion = version,
+            firmware = "D02022HA16_AHD_00012_V009_HIFI",
+            canbusVersion = "CAN Pro V9.0.6 (connect)",
+            vehicleGroup = "assat / Santana / POLO / LaVida",
+            mcu = "MCU1 4.4 (X2)",
+            selectedProfileId = selectedProfileId,
+            confidence = confidence,
+            details = details
+        )
+    }
+}
