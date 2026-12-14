@@ -16,6 +16,7 @@ import org.vosk.Model
 import org.vosk.Recognizer
 import java.io.File
 import java.util.Locale
+import java.text.Normalizer
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Escucha offline Vosk. Requiere importar antes un modelo español Vosk compatible. */
@@ -32,7 +33,7 @@ class VoskWakeService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
-        wakePhrase = (intent?.getStringExtra(EXTRA_WAKE) ?: getSharedPreferences("carlauncher", MODE_PRIVATE).getString("wake_phrase", "Hola, coche") ?: "Hola, coche").lowercase(Locale("es", "ES")).trim()
+        wakePhrase = normalizeSpeech(intent?.getStringExtra(EXTRA_WAKE) ?: getSharedPreferences("carlauncher", MODE_PRIVATE).getString("wake_phrase", "Hola, coche") ?: "Hola, coche")
         val modelPath = getSharedPreferences("carlauncher_voice", MODE_PRIVATE).getString("model_path", null)
         if (modelPath.isNullOrBlank() || !File(modelPath, "conf").exists()) {
             sendStatus("Falta el modelo Vosk español. Impórtalo desde Ajustes de voz.")
@@ -57,7 +58,7 @@ class VoskWakeService : Service() {
             while (running.get()) {
                 val count = recorder?.read(buffer, 0, buffer.size) ?: -1
                 if (count > 0 && recognizer?.acceptWaveForm(buffer, count) == true) {
-                    val text = JSONObject(recognizer?.result ?: "{}").optString("text").lowercase(Locale("es", "ES"))
+                    val text = normalizeSpeech(JSONObject(recognizer?.result ?: "{}").optString("text"))
                     consume(text)
                 }
             }
@@ -70,6 +71,12 @@ class VoskWakeService : Service() {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
+    }
+
+    private fun normalizeSpeech(value: String): String {
+        val plain = Normalizer.normalize(value.lowercase(Locale("es", "ES")), Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+        return plain.replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
     }
 
     @Synchronized private fun consume(text: String) {

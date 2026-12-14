@@ -46,7 +46,7 @@ object RadioCanBusDetector {
             val value = runCatching { sys?.getMethod("get", String::class.java)?.invoke(null, key) as? String }.getOrNull()
             if (!value.isNullOrBlank()) props[key] = value
         }
-        val packageCandidates = listOf("com.xygala.canbus", "com.kyhero.car.myhost", "com.kyhero.car.myhost2")
+        val packageCandidates = listOf("com.hiworld.canbus", "com.hiworld.car", "com.teyes.canbus", "com.xygala.canbus", "com.kyhero.car.myhost", "com.kyhero.car.myhost2")
         val installed = packageCandidates.mapNotNull { name ->
             runCatching { name to context.packageManager.getPackageInfo(name, 0).versionName }.getOrNull()
         }
@@ -57,12 +57,14 @@ object RadioCanBusDetector {
         val platform = when {
             "8227" in allText || "xyauto" in allText || "xygala" in allText -> "XY-AUTO / 8227L (indicio de plataforma)"
             "fyt" in allText -> "FYT (indicio de plataforma)"
+            installed.any { it.first.contains("hiworld", true) || it.first.contains("teyes", true) } -> "Host Hiworld/TEYES detectado por paquete instalado"
             else -> "Plataforma Android no identificada por propiedades públicas"
         }
         val details = props.map { (k,v) -> "$k: $v" }.toMutableList()
         if (selectedProfileId != null) details.add("Settings.System Canset_User: $selectedProfileId")
         val confidence = when {
             selectedProfileId != null -> "ID de perfil CAN leído desde Settings.System; hace falta la base de datos de esta versión para traducirlo a marca/modelo"
+            pkg != null && (pkg.contains("hiworld", true) || pkg.contains("teyes", true)) -> "Host Hiworld/TEYES instalado; falta confirmar la API de mensajes de este firmware"
             pkg != null && ("8227" in allText || "xyauto" in allText || "xygala" in allText) -> "Alta para la familia de radio; protocolo CAN exacto no verificable desde Android"
             pkg != null -> "Aplicación/host CANBUS encontrado; fabricante/protocolo no confirmados"
             "8227" in allText || "xyauto" in allText || "xygala" in allText -> "Probable XY-AUTO; decodificador no expone una API pública confirmada"

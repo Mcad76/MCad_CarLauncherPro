@@ -10,26 +10,35 @@ BASE ANDROID
 INTERFAZ Y PERSONALIZACIÓN
 - Seis perfiles seleccionables: Simpsons (estética cartoon original, sin personajes/logos),
   Espacio, Piezas de motor, Automoción, Femenina y Personalizable.
-- Cada perfil tiene identidad cromática, paneles y firma visual; se puede añadir
-  una fotografía propia como fondo.
-- Secciones Inicio, Mapa, Música, Coche, Voz y Ajustes.
-- La personalización de iconos, sonidos, widgets redimensionables y escritorios
-  completos todavía no está desarrollada al nivel de un launcher comercial.
+- Cada perfil tiene una composición propia en Inicio y aplica su paleta a los
+  componentes compartidos de las seis secciones (fondos, paneles, títulos,
+  botones, campos y navegación). Se puede añadir una fotografía como fondo.
+- Tres escritorios independientes con selección persistente y cambio por gesto
+  horizontal sobre el área libre.
+- Diez módulos de widget; orden mediante arrastrar y soltar o menú contextual,
+  tamaños compacto/ancho/alto y actualización periódica de datos dinámicos.
+- Son widgets internos del launcher, no Android AppWidgets de terceros. No hay
+  redimensionamiento libre por bordes ni posicionamiento absoluto tipo grid.
 
 ASISTENTE DE VOZ PROPIO
 - Se mantiene el reconocimiento bajo demanda de Android como alternativa.
 - Se integra Vosk Android y un servicio de primer plano que captura audio PCM,
   detecta una frase de activación editable y entrega el comando a CarLauncher.
-- Para usar escucha offline hay que importar desde la pantalla Voz un ZIP de un
-  modelo Vosk español compatible. El modelo no se incluye en el ZIP de la app.
+- El modelo Vosk small-es-0.42 está incluido en assets y se copia al almacenamiento
+  privado durante el primer inicio. La frase de activación normaliza acentos y
+  signos para tolerar diferencias de puntuación en el reconocimiento.
 - Configuración editable: nombre, frase de activación, voz española disponible
   en el motor TTS, estilo y alias de comandos (una regla por línea: frase=acción).
+- La selección masculina/femenina solo se acepta si el motor TTS instalado expone
+  una voz identificable con esa etiqueta; no se generan voces artificiales.
 - La voz femenina/masculina depende de las voces instaladas en el motor TTS del
   dispositivo; no se incluyen imitaciones de personas reales ni paquetes de voz.
 - La escucha permanente necesita permiso de micrófono, notificación visible y
   que el firmware permita mantener el servicio. El jack debe ser encaminado por
   Android como entrada de micrófono; no puede forzarse desde una app normal.
 - El servicio requiere pruebas reales de audio y rendimiento en la radio A7.
+- No se ha verificado el encaminamiento del micrófono jack ni la ejecución con
+  pantalla apagada en el firmware del usuario.
 
 CANBUS INTEGRADO XY-AUTO
 - La ficha de la radio conserva los datos facilitados: firmware
@@ -72,3 +81,11 @@ VALIDACIÓN
   en la radio física. La compatibilidad final depende de ese ensayo en hardware.
 - Este proyecto es una base avanzada de desarrollo, no un APK compilado ni una
   certificación de compatibilidad universal.
+
+
+ADDENDUM 2026-12-13 — requested items 1/2/3
+- Offline raster MBTiles viewer: imported local MBTiles, tile drawing, pan, zoom, GPS centering. User supplies the map package. No offline route engine.
+- Road alerts: import GeoJSON Point data and speak proximity alerts within 500 m. User supplies and updates the alert dataset.
+- Hiworld: passive receiver for candidate Hiworld/TEYES broadcasts; raw extras and common named fields shown. No confirmed API for this exact firmware, no proprietary UART access, no binary-frame decoding.
+- External media: NotificationListenerService + MediaSessionManager transport controls after explicit user authorization.
+- Android build not verified in this environment (no Android SDK; Gradle distribution host unreachable).
