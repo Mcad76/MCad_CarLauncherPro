@@ -63,8 +63,8 @@ class OfflineMapView(context: Context) : View(context) {
         val rows = ceil(height / tileSize).toInt() + 2
         val baseX = floor(centerX).toInt()
         val baseY = floor(centerY).toInt()
-        val originX = width / 2f - ((centerX - baseX) * tileSize) + panX
-        val originY = height / 2f - ((centerY - baseY) * tileSize) + panY
+        val originX = width / 2f - ((centerX - baseX) * tileSize).toFloat() + panX
+        val originY = height / 2f - ((centerY - baseY) * tileSize).toFloat() + panY
         for (dy in -rows..rows) for (dx in -cols..cols) {
             val x = baseX + dx
             val y = baseY + dy

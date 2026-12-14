@@ -454,7 +454,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         bubble.addView(TextView(this).apply {
             text = "¡ZUMM!  TU COCHE, TU MUNDO"
-            textSize = 18f; setTextColor(Color.BLACK); setTypeface(null, android.graphics.Typeface.BLACK)
+            textSize = 18f; setTextColor(Color.BLACK); setTypeface(null, android.graphics.Typeface.BOLD)
         })
         bubble.addView(TextView(this).apply {
             text = "Un panel de conducción con estética de viñeta y gráficos originales."

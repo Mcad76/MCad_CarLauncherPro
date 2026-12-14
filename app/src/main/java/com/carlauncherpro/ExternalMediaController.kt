@@ -22,12 +22,12 @@ class ExternalMediaController(private val context: Context) {
             "next" -> controls.skipToNext()
             "previous" -> controls.skipToPrevious()
         }
-        return "${session.packageName}: ${session.metadata?.getString(MediaMetadata.METADATA_TITLE) ?: "reproductor externo"}"
+        return "${session.packageName}: ${session.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "reproductor externo"}"
     }
 
     fun description(): String = sessions().joinToString("\n") { c ->
-        val title = c.metadata?.getString(MediaMetadata.METADATA_TITLE) ?: "Sin título"
-        val artist = c.metadata?.getString(MediaMetadata.METADATA_ARTIST) ?: c.packageName
+        val title = c.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "Sin título"
+        val artist = c.metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: c.packageName
         val state = when (c.playbackState?.state) {
             android.media.session.PlaybackState.STATE_PLAYING -> "Reproduciendo"
             android.media.session.PlaybackState.STATE_PAUSED -> "Pausado"
